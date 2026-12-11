@@ -407,11 +407,23 @@ clear_tables(struct bulk_rdp8 *bulk)
 }
 
 /*****************************************************************************/
+static unsigned short
+hash_triplet(unsigned char b0, unsigned char b1, unsigned char b2)
+{
+    unsigned int u32val;
+
+    u32val = ((unsigned int) b0 << 16) |
+             ((unsigned int) b1 << 8) |
+              (unsigned int) b2;
+    u32val *= 2654435761u;
+    return (unsigned short) (u32val >> 16);
+}
+
+/*****************************************************************************/
 static void
 update_hash_table(struct bulk_rdp8 *bulk, unsigned int start_index,
                   int num_triplets)
 {
-    unsigned int u32val;
     unsigned short hash;
     int i;
     int j;
@@ -424,16 +436,15 @@ update_hash_table(struct bulk_rdp8 *bulk, unsigned int start_index,
         for (i = 0; i < num_triplets; i++)
         {
             pos = start_index + i;
-            u32val = (bulk->hist_buf[pos] << 8) ^
-                     (bulk->hist_buf[pos + 1] << 4) ^
-                      bulk->hist_buf[pos + 2];
-            u32val ^= u32val >> 7;
-            u32val *= 0x9e37;
-            u32val >>= 16;
-            hash = u32val;
+            hash = hash_triplet(bulk->hist_buf[pos],
+                                bulk->hist_buf[pos + 1],
+                                bulk->hist_buf[pos + 2]);
             j = bulk->bucket_count[hash] % BUCKET_DEPTH;
             bulk->hash_table[hash + j * HASH_TABLE_WIDTH] = pos;
-            bulk->bucket_count[hash]++;
+            if (++bulk->bucket_count[hash] == 0)
+            {
+                bulk->bucket_count[hash] = BUCKET_DEPTH;
+            }
         }
     }
     else
@@ -441,16 +452,15 @@ update_hash_table(struct bulk_rdp8 *bulk, unsigned int start_index,
         for (i = 0; i < num_triplets; i++)
         {
             pos = HIST_WRAP(start_index + i);
-            u32val = (bulk->hist_buf[pos] << 8) ^
-                     (bulk->hist_buf[HIST_WRAP(pos + 1)] << 4) ^
-                      bulk->hist_buf[HIST_WRAP(pos + 2)];
-            u32val ^= u32val >> 7;
-            u32val *= 0x9e37;
-            u32val >>= 16;
-            hash = u32val;
+            hash = hash_triplet(bulk->hist_buf[pos],
+                                bulk->hist_buf[HIST_WRAP(pos + 1)],
+                                bulk->hist_buf[HIST_WRAP(pos + 2)]);
             j = bulk->bucket_count[hash] % BUCKET_DEPTH;
             bulk->hash_table[hash + j * HASH_TABLE_WIDTH] = pos;
-            bulk->bucket_count[hash]++;
+            if (++bulk->bucket_count[hash] == 0)
+            {
+                bulk->bucket_count[hash] = BUCKET_DEPTH;
+            }
         }
     }
 }
@@ -479,11 +489,7 @@ find_longest_match(struct bulk_rdp8 *bulk,
 
     saved_dist = 0;
     saved_lom = 0;
-    num_matches = bulk->bucket_count[hash] % BUCKET_DEPTH;
-    if (num_matches == 0)
-    {
-        num_matches = BUCKET_DEPTH;
-    }
+    num_matches = BULK_MIN(bulk->bucket_count[hash], BUCKET_DEPTH);
     /* Maximum valid distance: must not reference positions in the
        current chunk that haven't been processed yet (the decompressor
        builds history incrementally and can't see future data) */
@@ -587,9 +593,32 @@ insert_unencoded_literals(struct bit_writer *bw, struct token *token_ptr,
 {
     int ctr;
     int first_part;
+    int used_bits;
+    int padding;
+    int unencoded_cost;
+    int literal_cost;
+    int use_unencoded;
     unsigned char offset;
 
-    if (count < 6)
+    use_unencoded = 0;
+    if (count > 25)
+    {
+        used_bits = 32 - bw->bits_left;
+        padding = (8 - ((used_bits + 25) & 7)) & 7;
+        unencoded_cost = 25 + padding + (count * 8);
+        literal_cost = 0;
+        for (ctr = 0; ctr < count; ctr++)
+        {
+            offset = bulk->hist_buf[HIST_WRAP(start_pos + ctr)];
+            literal_cost += g_literals[offset].code_bits;
+        }
+        if (unencoded_cost < literal_cost)
+        {
+            use_unencoded = 1;
+        }
+    }
+
+    if (!use_unencoded)
     {
         for (ctr = 0; ctr < count; ctr++)
         {
@@ -660,6 +689,52 @@ get_lom_token(int lom)
 }
 
 /*****************************************************************************/
+static int
+match_is_worthwhile(struct bulk_rdp8 *bulk, unsigned int pos,
+                    int cp_offset, int lom)
+{
+    struct token *dist_token;
+    struct token *lom_token;
+    int match_cost;
+    int literal_cost;
+    int i;
+
+    dist_token = get_dist_token(cp_offset);
+    lom_token = get_lom_token(lom);
+    match_cost = dist_token->code_bits + dist_token->value_bits +
+                 lom_token->code_bits + lom_token->value_bits;
+    if ((lom * 5) > match_cost)
+    {
+        return 1;
+    }
+    literal_cost = 0;
+    for (i = 0; i < lom; i++)
+    {
+        literal_cost += g_literals[bulk->hist_buf[HIST_WRAP(pos + i)]].code_bits;
+        if (literal_cost > match_cost)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*****************************************************************************/
+static int
+literal_run_stride(int literal_run)
+{
+    if (literal_run < 256)
+    {
+        return 1;
+    }
+    if (literal_run < 1024)
+    {
+        return 4;
+    }
+    return 64;
+}
+
+/*****************************************************************************/
 void *
 rdp8_compress_create(int flags)
 {
@@ -717,7 +792,6 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     struct bulk_rdp8 *bulk;
     struct bit_writer bw;
     struct token *token_ptr;
-    unsigned int u32val;
     unsigned short hash;
     unsigned int hist_start;
     unsigned int pos;
@@ -727,6 +801,8 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     int j;
     unsigned int no_match_index;
     int no_match_count;
+    int literal_run;
+    int stride;
     int lflags;
 
     if ((handle == NULL) || (cdata == NULL) || (cdata_bytes == NULL) ||
@@ -764,12 +840,8 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     if ((data_bytes < 3) || (lflags & BULK_PACKET_COMPRESSED) == 0)
     {
         /* even if we are not compressing this chunk, we still need to
-           copy the data to the history buffer, already done,
-           and update hash table, index, and stats */
-        if (data_bytes > 2)
-        {
-            update_hash_table(bulk, hist_start, data_bytes - 2);
-        }
+           copy the data to the history buffer (already done) and
+           update hist_index and stats */
         bulk->hist_index = HIST_WRAP(bulk->hist_index + data_bytes);
         bulk->stats.nbytes += data_bytes;
         bulk->stats.nbytes_count++;
@@ -778,55 +850,34 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
 
     bw_init(&bw, bulk->output_buf);
 
-    /* the first two bytes cannot be compressed, output them as literals */
-    token_ptr = &(g_literals[bulk->hist_buf[hist_start]]);
-    bw_put_bits(&bw, token_ptr->code, token_ptr->code_bits);
+    literal_run = 0;
 
-    token_ptr = &(g_literals[bulk->hist_buf[HIST_WRAP(hist_start + 1)]]);
-    bw_put_bits(&bw, token_ptr->code, token_ptr->code_bits);
-
-    /* create hash for first two triplets in history buffer */
-    update_hash_table(bulk, hist_start, 2);
-
-    /* start looking for a match */
-    for (offset = 2; offset < data_bytes - 2; offset++)
+    /* start looking for a match from the first byte */
+    for (offset = 0; offset < data_bytes - 2; offset++)
     {
         pos = HIST_WRAP(hist_start + offset);
-        /* compute hash for current triplet */
-        u32val = (bulk->hist_buf[pos] << 8) ^
-                 (bulk->hist_buf[HIST_WRAP(pos + 1)] << 4) ^
-                  bulk->hist_buf[HIST_WRAP(pos + 2)];
-        u32val ^= u32val >> 7;
-        u32val *= 0x9e37;
-        u32val >>= 16;
-        hash = u32val;
-        if (bulk->bucket_count[hash] != 0)
+        stride = literal_run_stride(literal_run);
+        if ((offset & (stride - 1)) == 0)
         {
-            if (find_longest_match(bulk, hash, pos,
-                                   data_bytes - offset,
-                                   &cp_offset, &lom) != 0)
-            {
-                /* did not find a match; track index and count of no match */
-                /* Limit unencoded literals to MAX_UNENCODED_LITERALS */
-                if (no_match_count > MAX_UNENCODED_LITERALS)
-                {
-                    insert_unencoded_literals(&bw, token_ptr,
-                                              bulk, no_match_index,
-                                              no_match_count);
-                    no_match_count = 0;
-                }
-            }
-            else
+            /* compute hash for current triplet */
+            hash = hash_triplet(bulk->hist_buf[pos],
+                                bulk->hist_buf[HIST_WRAP(pos + 1)],
+                                bulk->hist_buf[HIST_WRAP(pos + 2)]);
+            if ((bulk->bucket_count[hash] != 0) &&
+                (find_longest_match(bulk, hash, pos,
+                                    data_bytes - offset,
+                                    &cp_offset, &lom) == 0) &&
+                match_is_worthwhile(bulk, pos, cp_offset, lom))
             {
                 /* found a match */
                 /* save current hash */
                 j = bulk->bucket_count[hash] % BUCKET_DEPTH;
                 bulk->hash_table[hash + HASH_TABLE_WIDTH * j] = pos;
-                bulk->bucket_count[hash]++;
-                /* Write previous 'no matches' to output buffer. If count is
-                   less than 6,
-                   write as encoded literals, else as a string of unencoded
-                   literals */
+                if (++bulk->bucket_count[hash] == 0)
+                {
+                    bulk->bucket_count[hash] = BUCKET_DEPTH;
+                }
+                /* Write previous 'no matches' to output buffer */
                 if (no_match_count)
                 {
                     insert_unencoded_literals(&bw, token_ptr,
@@ -846,17 +897,30 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
                             token_ptr->value_bits);
                 /* Save hash for all triplets we are skipping. We have already
                    saved hash for first triplet where match occurred. */
-                update_hash_table(bulk, HIST_WRAP(pos + 1), lom - 1);
+                j = BULK_MIN(lom - 1, data_bytes - offset - 3);
+                if (j > 0)
+                {
+                    update_hash_table(bulk, HIST_WRAP(pos + 1), j);
+                }
                 offset += lom - 1; /* -1 because for loop also increments */
+                literal_run = 0;
                 continue;
             }
-        } /* if (bulk->bucket_count[hash] != 0) */
+            /* save hash */
+            j = bulk->bucket_count[hash] % BUCKET_DEPTH;
+            bulk->hash_table[hash + HASH_TABLE_WIDTH * j] = pos;
+            if (++bulk->bucket_count[hash] == 0)
+            {
+                bulk->bucket_count[hash] = BUCKET_DEPTH;
+            }
+        }
         /* did not find a match; track index and count of 'no match' */
         if (no_match_count == 0)
         {
             no_match_index = pos;
         }
         no_match_count++;
+        literal_run++;
         /* Limit unencoded literals to MAX_UNENCODED_LITERALS */
         if (no_match_count > MAX_UNENCODED_LITERALS)
         {
@@ -865,10 +929,6 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
                                       no_match_count);
             no_match_count = 0;
         }
-        /* save hash */
-        j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-        bulk->hash_table[hash + HASH_TABLE_WIDTH * j] = pos;
-        bulk->bucket_count[hash]++;
     } /* for */
     /* Write previous 'no matches' to output buffer. If count is less than 6,
        write as encoded literals, else as a string of unencoded literals */
@@ -928,7 +988,7 @@ rdp8_compress_multi_seg_allloc(void *handle,
     {
         return RDP8_ERROR_PARAM;
     }
-    if ((data == NULL) || (data_bytes < 3) || (data_bytes > MAX_MULTI_BYTES))
+    if ((data == NULL) || (data_bytes < 1) || (data_bytes > MAX_MULTI_BYTES))
     {
         return RDP8_ERROR_PARAM;
     }
