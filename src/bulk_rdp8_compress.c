@@ -260,7 +260,8 @@ bw_put_bits(struct bit_writer *bw, unsigned int value, int nbits)
     /* Mask value so only the lowest nbits remain */
     if (nbits < 32)
     {
-        value &= (1 << nbits) - 1;
+        /* need 1u so 1 << 31 is not undefined behavior */
+        value &= (1u << nbits) - 1u;
     }
     /* Not enough room in current 32-bit word: split */
     if (bw->bits_left < nbits)
@@ -372,6 +373,7 @@ struct bulk_rdp8
     unsigned short bucket_count[HASH_TABLE_WIDTH];
     unsigned char hist_buf[HIST_BUF_LEN];
     unsigned int hist_index;
+    unsigned int hist_tail;     /* prior bytes before hist_start, capped at 2 */
     unsigned char *output_buf;  /* contains compressed data */
     unsigned char output_buf_plus[HASH_TABLE_WIDTH * 2];
     struct rdp8_stats stats;
@@ -404,6 +406,8 @@ clear_tables(struct bulk_rdp8 *bulk)
     memset(bulk->hash_table, 0, sizeof(bulk->hash_table));
     memset(bulk->bucket_count, 0, sizeof(bulk->bucket_count));
     memset(bulk->hist_buf, 0, sizeof(bulk->hist_buf));
+    bulk->hist_index = 0;
+    bulk->hist_tail = 0;
 }
 
 /*****************************************************************************/
@@ -440,7 +444,7 @@ update_hash_table(struct bulk_rdp8 *bulk, unsigned int start_index,
                                 bulk->hist_buf[pos + 1],
                                 bulk->hist_buf[pos + 2]);
             j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-            bulk->hash_table[hash + j * HASH_TABLE_WIDTH] = pos;
+            bulk->hash_table[hash * BUCKET_DEPTH + j] = pos;
             if (++bulk->bucket_count[hash] == 0)
             {
                 bulk->bucket_count[hash] = BUCKET_DEPTH;
@@ -456,7 +460,7 @@ update_hash_table(struct bulk_rdp8 *bulk, unsigned int start_index,
                                 bulk->hist_buf[HIST_WRAP(pos + 1)],
                                 bulk->hist_buf[HIST_WRAP(pos + 2)]);
             j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-            bulk->hash_table[hash + j * HASH_TABLE_WIDTH] = pos;
+            bulk->hash_table[hash * BUCKET_DEPTH + j] = pos;
             if (++bulk->bucket_count[hash] == 0)
             {
                 bulk->bucket_count[hash] = BUCKET_DEPTH;
@@ -486,6 +490,8 @@ find_longest_match(struct bulk_rdp8 *bulk,
     int i;
     int j;
     int can_use_fast;
+    size_t av;
+    size_t bv;
 
     saved_dist = 0;
     saved_lom = 0;
@@ -495,12 +501,14 @@ find_longest_match(struct bulk_rdp8 *bulk,
        builds history incrementally and can't see future data) */
     for (i = 0; i < num_matches; i++)
     {
-        cp_offset = bulk->hash_table[hash + HASH_TABLE_WIDTH * i];
+        cp_offset = bulk->hash_table[hash * BUCKET_DEPTH + i];
         if (cp_offset == src_buf_index)
         {
             continue;
         }
-        dist = (src_buf_index - cp_offset + HIST_BUF_LEN) % HIST_BUF_LEN;
+        dist = (src_buf_index >= cp_offset) ?
+               (src_buf_index - cp_offset) :
+               (src_buf_index + HIST_BUF_LEN - cp_offset);
         if (dist == 0)
         {
             continue;
@@ -523,16 +531,22 @@ find_longest_match(struct bulk_rdp8 *bulk,
                 (hist_buf_ptr[2] == src_buf_ptr[2]))
             {
                 j = 3;
-                lom = 3;
-                while (j < src_buf_len)
+                while (j + (int) sizeof(size_t) <= src_buf_len)
                 {
-                    if (hist_buf_ptr[j] != src_buf_ptr[j])
+                    memcpy(&av, hist_buf_ptr + j, sizeof(av));
+                    memcpy(&bv, src_buf_ptr + j, sizeof(bv));
+                    if (av != bv)
                     {
                         break;
                     }
-                    lom++;
+                    j += (int) sizeof(size_t);
+                }
+                while ((j < src_buf_len) &&
+                       (hist_buf_ptr[j] == src_buf_ptr[j]))
+                {
                     j++;
                 }
+                lom = j;
             }
             else
             {
@@ -803,6 +817,7 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     int no_match_count;
     int literal_run;
     int stride;
+    int can_use_fast;
     int lflags;
 
     if ((handle == NULL) || (cdata == NULL) || (cdata_bytes == NULL) ||
@@ -828,7 +843,6 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     if (lflags & BULK_PACKET_FLUSHED)
     {
         clear_tables(bulk);
-        bulk->hist_index = 0;
     }
 
     hist_start = HIST_WRAP(bulk->hist_index);
@@ -837,12 +851,31 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     hist_buf_copy(bulk, hist_start,
                   (const unsigned char *) data, data_bytes);
 
+    /* Index the 1 or 2 triplets straddling the previous/current segment boundary */
+    if (((lflags & BULK_PACKET_COMPRESSED) != 0) && (bulk->hist_tail > 0))
+    {
+        int boundary_triplets;
+
+        boundary_triplets = (int) bulk->hist_tail + data_bytes - 2;
+        if (boundary_triplets > (int) bulk->hist_tail)
+        {
+            boundary_triplets = (int) bulk->hist_tail;
+        }
+        if (boundary_triplets > 0)
+        {
+            update_hash_table(bulk,
+                              HIST_WRAP(hist_start + HIST_BUF_LEN - bulk->hist_tail),
+                              boundary_triplets);
+        }
+    }
+
     if ((data_bytes < 3) || (lflags & BULK_PACKET_COMPRESSED) == 0)
     {
         /* even if we are not compressing this chunk, we still need to
            copy the data to the history buffer (already done) and
            update hist_index and stats */
         bulk->hist_index = HIST_WRAP(bulk->hist_index + data_bytes);
+        bulk->hist_tail = BULK_MIN(bulk->hist_tail + (unsigned int) data_bytes, 2u);
         bulk->stats.nbytes += data_bytes;
         bulk->stats.nbytes_count++;
         return RDP8_ERROR_NO_COMPRESS;
@@ -851,18 +884,29 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     bw_init(&bw, bulk->output_buf);
 
     literal_run = 0;
+    can_use_fast = (hist_start + data_bytes <= HIST_BUF_LEN);
 
     /* start looking for a match from the first byte */
     for (offset = 0; offset < data_bytes - 2; offset++)
     {
-        pos = HIST_WRAP(hist_start + offset);
+        pos = can_use_fast ? (hist_start + offset)
+                           : HIST_WRAP(hist_start + offset);
         stride = literal_run_stride(literal_run);
         if ((offset & (stride - 1)) == 0)
         {
             /* compute hash for current triplet */
-            hash = hash_triplet(bulk->hist_buf[pos],
-                                bulk->hist_buf[HIST_WRAP(pos + 1)],
-                                bulk->hist_buf[HIST_WRAP(pos + 2)]);
+            if (can_use_fast)
+            {
+                hash = hash_triplet(bulk->hist_buf[pos],
+                                    bulk->hist_buf[pos + 1],
+                                    bulk->hist_buf[pos + 2]);
+            }
+            else
+            {
+                hash = hash_triplet(bulk->hist_buf[pos],
+                                    bulk->hist_buf[HIST_WRAP(pos + 1)],
+                                    bulk->hist_buf[HIST_WRAP(pos + 2)]);
+            }
             if ((bulk->bucket_count[hash] != 0) &&
                 (find_longest_match(bulk, hash, pos,
                                     data_bytes - offset,
@@ -872,7 +916,7 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
                 /* found a match */
                 /* save current hash */
                 j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-                bulk->hash_table[hash + HASH_TABLE_WIDTH * j] = pos;
+                bulk->hash_table[hash * BUCKET_DEPTH + j] = pos;
                 if (++bulk->bucket_count[hash] == 0)
                 {
                     bulk->bucket_count[hash] = BUCKET_DEPTH;
@@ -900,7 +944,10 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
                 j = BULK_MIN(lom - 1, data_bytes - offset - 3);
                 if (j > 0)
                 {
-                    update_hash_table(bulk, HIST_WRAP(pos + 1), j);
+                    update_hash_table(bulk,
+                                      can_use_fast ? (pos + 1)
+                                                   : HIST_WRAP(pos + 1),
+                                      j);
                 }
                 offset += lom - 1; /* -1 because for loop also increments */
                 literal_run = 0;
@@ -908,7 +955,7 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
             }
             /* save hash */
             j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-            bulk->hash_table[hash + HASH_TABLE_WIDTH * j] = pos;
+            bulk->hash_table[hash * BUCKET_DEPTH + j] = pos;
             if (++bulk->bucket_count[hash] == 0)
             {
                 bulk->bucket_count[hash] = BUCKET_DEPTH;
@@ -949,6 +996,7 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     }
     bw_flush(&bw);
     bulk->hist_index = HIST_WRAP(bulk->hist_index + data_bytes);
+    bulk->hist_tail = BULK_MIN(bulk->hist_tail + (unsigned int) data_bytes, 2u);
     if (data_bytes <= bw.index)
     {
         bulk->stats.nbytes += data_bytes;
