@@ -23,7 +23,7 @@
 
 struct rdp8_stats
 {
-   /* stats */
+    /* stats */
     long long ubytes; /* uncompressed bytes */
     long long cbytes; /* compressed bytes */
     long long nbytes; /* bytes not compressed / failed or skipped */

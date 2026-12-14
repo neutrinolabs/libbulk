@@ -169,10 +169,15 @@ int main(int argc, char **argv)
                 printf("main: cdata_bytes1 %d cflags1 0x%2.2X\n", cdata_bytes1, cflags1);
                 /* show bytes around the mismatch */
                 dump_start = index1 - 16;
-                if (dump_start < 0) dump_start = 0;
+                if (dump_start < 0)
+                {
+                    dump_start = 0;
+                }
                 dump_len = 64;
                 if (dump_start + dump_len > udata_bytes)
+                {
                     dump_len = udata_bytes - dump_start;
+                }
                 printf("expected at offset %d:\n", dump_start);
                 HEXDUMP(udata + dump_start, dump_len);
                 printf("got at offset %d:\n", dump_start);

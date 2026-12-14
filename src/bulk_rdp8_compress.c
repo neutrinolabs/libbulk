@@ -418,7 +418,7 @@ hash_triplet(unsigned char b0, unsigned char b1, unsigned char b2)
 
     u32val = ((unsigned int) b0 << 16) |
              ((unsigned int) b1 << 8) |
-              (unsigned int) b2;
+             (unsigned int) b2;
     u32val *= 2654435761u;
     return (unsigned short) (u32val >> 16);
 }
@@ -527,8 +527,8 @@ find_longest_match(struct bulk_rdp8 *bulk,
             hist_buf_ptr = &(bulk->hist_buf[cp_offset]);
             src_buf_ptr = &(bulk->hist_buf[src_buf_index]);
             if ((hist_buf_ptr[0] == src_buf_ptr[0]) &&
-                (hist_buf_ptr[1] == src_buf_ptr[1]) &&
-                (hist_buf_ptr[2] == src_buf_ptr[2]))
+                    (hist_buf_ptr[1] == src_buf_ptr[1]) &&
+                    (hist_buf_ptr[2] == src_buf_ptr[2]))
             {
                 j = 3;
                 while (j + (int) sizeof(size_t) <= src_buf_len)
@@ -542,7 +542,7 @@ find_longest_match(struct bulk_rdp8 *bulk,
                     j += (int) sizeof(size_t);
                 }
                 while ((j < src_buf_len) &&
-                       (hist_buf_ptr[j] == src_buf_ptr[j]))
+                        (hist_buf_ptr[j] == src_buf_ptr[j]))
                 {
                     j++;
                 }
@@ -556,11 +556,11 @@ find_longest_match(struct bulk_rdp8 *bulk,
         else
         {
             if ((bulk->hist_buf[cp_offset] !=
-                 bulk->hist_buf[src_buf_index]) ||
-                (bulk->hist_buf[HIST_WRAP(cp_offset + 1)] !=
-                 bulk->hist_buf[HIST_WRAP(src_buf_index + 1)]) ||
-                (bulk->hist_buf[HIST_WRAP(cp_offset + 2)] !=
-                 bulk->hist_buf[HIST_WRAP(src_buf_index + 2)]))
+                    bulk->hist_buf[src_buf_index]) ||
+                    (bulk->hist_buf[HIST_WRAP(cp_offset + 1)] !=
+                     bulk->hist_buf[HIST_WRAP(src_buf_index + 1)]) ||
+                    (bulk->hist_buf[HIST_WRAP(cp_offset + 2)] !=
+                     bulk->hist_buf[HIST_WRAP(src_buf_index + 2)]))
             {
                 continue;
             }
@@ -569,7 +569,7 @@ find_longest_match(struct bulk_rdp8 *bulk,
             while (j < src_buf_len)
             {
                 if (bulk->hist_buf[HIST_WRAP(cp_offset + j)] !=
-                    bulk->hist_buf[HIST_WRAP(src_buf_index + j)])
+                        bulk->hist_buf[HIST_WRAP(src_buf_index + j)])
                 {
                     break;
                 }
@@ -664,6 +664,8 @@ insert_unencoded_literals(struct bit_writer *bw, struct token *token_ptr,
     }
 }
 
+/* *INDENT-OFF* */
+
 /*****************************************************************************/
 static struct token *
 get_dist_token(int dist)
@@ -701,6 +703,8 @@ get_lom_token(int lom)
     if (lom < 32768)    { return &(g_lom_tokens[13]); }
     return &(g_lom_tokens[14]);
 }
+
+/* *INDENT-ON* */
 
 /*****************************************************************************/
 static int
@@ -773,7 +777,7 @@ rdp8_compress_create_ex(int flags, void **handle)
     {
         return RDP8_ERROR_PARAM;
     }
-    bulk = (struct bulk_rdp8 *) calloc(sizeof(struct bulk_rdp8), 1);
+    bulk = (struct bulk_rdp8 *) calloc(1, sizeof(struct bulk_rdp8));
     if (bulk == NULL)
     {
         return RDP8_ERROR_ALLOC;
@@ -821,7 +825,7 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     int lflags;
 
     if ((handle == NULL) || (cdata == NULL) || (cdata_bytes == NULL) ||
-        (flags == NULL) || (data == NULL))
+            (flags == NULL) || (data == NULL))
     {
         return RDP8_ERROR_PARAM;
     }
@@ -890,7 +894,7 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
     for (offset = 0; offset < data_bytes - 2; offset++)
     {
         pos = can_use_fast ? (hist_start + offset)
-                           : HIST_WRAP(hist_start + offset);
+              : HIST_WRAP(hist_start + offset);
         stride = literal_run_stride(literal_run);
         if ((offset & (stride - 1)) == 0)
         {
@@ -908,10 +912,10 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
                                     bulk->hist_buf[HIST_WRAP(pos + 2)]);
             }
             if ((bulk->bucket_count[hash] != 0) &&
-                (find_longest_match(bulk, hash, pos,
-                                    data_bytes - offset,
-                                    &cp_offset, &lom) == 0) &&
-                match_is_worthwhile(bulk, pos, cp_offset, lom))
+                    (find_longest_match(bulk, hash, pos,
+                                        data_bytes - offset,
+                                        &cp_offset, &lom) == 0) &&
+                    match_is_worthwhile(bulk, pos, cp_offset, lom))
             {
                 /* found a match */
                 /* save current hash */
@@ -946,7 +950,7 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
                 {
                     update_hash_table(bulk,
                                       can_use_fast ? (pos + 1)
-                                                   : HIST_WRAP(pos + 1),
+                                      : HIST_WRAP(pos + 1),
                                       j);
                 }
                 offset += lom - 1; /* -1 because for loop also increments */

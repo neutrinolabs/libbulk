@@ -157,7 +157,7 @@ OutputFromCompressedOutputMatch(struct bulk_rdp8 *bulk, uint32 count,
 
     /* Add 'count' bytes from 'distance' back in history. */
     /* Output these bytes again, and add to history again. */
-    prevIndex = bulk->m_historyIndex + 
+    prevIndex = bulk->m_historyIndex +
                 sizeof(bulk->m_historyBuffer) - distance;
     prevIndex = prevIndex % sizeof(bulk->m_historyBuffer);
 
@@ -253,7 +253,7 @@ OutputFromCompressed(struct bulk_rdp8 *bulk, const byte *pbEncoded,
                 if (g_tokenTable[opIndex].tokenType == 0)
                 {
                     c = (byte)(g_tokenTable[opIndex].valueBase +
-                        GetBits(bulk, g_tokenTable[opIndex].valueBits));
+                               GetBits(bulk, g_tokenTable[opIndex].valueBits));
                     OutputFromCompressedOutputLiteral(bulk, c);
                     cont = 1;
                     break;
@@ -369,7 +369,7 @@ rdp8_decompress_create_ex(int flags, void **handle)
     {
         return RDP8_ERROR_PARAM;
     }
-    bulk = (struct bulk_rdp8 *) calloc(sizeof(struct bulk_rdp8), 1);
+    bulk = (struct bulk_rdp8 *) calloc(1, sizeof(struct bulk_rdp8));
     if (bulk == NULL)
     {
         return RDP8_ERROR_ALLOC;
