@@ -12,7 +12,7 @@ AM_CFLAGS = \
 lib_LTLIBRARIES = libbulkmppccompress.la libbulkrdp8decompress.la libbulkrdp8compress.la
 
 # MPPC compress
-libbulkmppccompress_la_LDFLAGS =
+libbulkmppccompress_la_LDFLAGS = -all-static
 
 libbulkmppccompress_ladir = $(moduledir)
 
@@ -21,7 +21,7 @@ libbulkmppccompress_la_SOURCES = bulk_mppc_compress.c
 libbulkmppccompress_la_LIBADD =
 
 # RDP8 decompress
-libbulkrdp8decompress_la_LDFLAGS =
+libbulkrdp8decompress_la_LDFLAGS = -all-static
 
 libbulkrdp8decompress_ladir = $(moduledir)
 
@@ -30,7 +30,7 @@ libbulkrdp8decompress_la_SOURCES = bulk_rdp8_decompress.c getset.h
 libbulkrdp8decompress_la_LIBADD =
 
 # RDP8 compress
-libbulkrdp8compress_la_LDFLAGS =
+libbulkrdp8compress_la_LDFLAGS = -all-static
 
 libbulkrdp8compress_ladir = $(moduledir)
 
