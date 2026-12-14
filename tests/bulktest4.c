@@ -68,10 +68,10 @@ g_hexdump(const void *p, int len)
 
 int main(int argc, char **argv)
 {
-    void *comp_han;
-    void *decomp_han;
+    void *comp_han = NULL;
+    void *decomp_han = NULL;
     int error;
-    int rv;
+    int rv = 0;
     int fd;
     unsigned long index;
     char filename[256];
@@ -92,19 +92,26 @@ int main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    rv = 0;
+    if (udata == NULL)
+    {
+        printf("main: malloc failed\n");
+        return 1;
+    }
+
     comp_han = rdp8_compress_create(BULK_PACKET_COMPR_TYPE_RDP8);
     if (comp_han == NULL)
     {
         printf("main: rdp8_compress_create failed\n");
-        return 1;
+        rv = 1;
+        goto cleanup;
     }
 
     decomp_han = rdp8_decompress_create(BULK_PACKET_COMPR_TYPE_RDP8);
     if (decomp_han == NULL)
     {
         printf("main: rdp8_decompress_create failed\n");
-        return 1;
+        rv = 1;
+        goto cleanup;
     }
 
     for (index = 0; index < 1024 * 1024; index++)
@@ -114,8 +121,8 @@ int main(int argc, char **argv)
         fd = open(filename, O_RDWR);
         if (fd == -1)
         {
-            printf("main: error open, done, %ld files processed\n", index);
-            break;;
+            printf("main: error open, done, %lu files processed\n", index);
+            break;
         }
         udata_bytes = read(fd, udata, 1024 * 1024);
         close(fd);
@@ -137,12 +144,14 @@ int main(int argc, char **argv)
             else
             {
                 printf("main: rdp8_decompress failed error %d\n", error);
-                return 1;
+                rv = 1;
+                goto cleanup;
             }
             if (udata_bytes != udata_bytes1)
             {
                 printf("main: udata_bytes missmatch %d %d\n", udata_bytes, udata_bytes1);
-                return 1;
+                rv = 1;
+                goto cleanup;
             }
             else if (memcmp(udata, udata1, udata_bytes) != 0)
             {
@@ -156,7 +165,7 @@ int main(int argc, char **argv)
                         break;
                     }
                 }
-                printf("main: udata missmatch udata_bytes %d index %ld index1 %d\n", udata_bytes, index, index1);
+                printf("main: udata missmatch udata_bytes %d index %lu index1 %d\n", udata_bytes, index, index1);
                 printf("main: cdata_bytes1 %d cflags1 0x%2.2X\n", cdata_bytes1, cflags1);
                 /* show bytes around the mismatch */
                 dump_start = index1 - 16;
@@ -168,7 +177,8 @@ int main(int argc, char **argv)
                 HEXDUMP(udata + dump_start, dump_len);
                 printf("got at offset %d:\n", dump_start);
                 HEXDUMP(udata1 + dump_start, dump_len);
-                return 1;
+                rv = 1;
+                goto cleanup;
             }
         }
         else if (error == RDP8_ERROR_NO_COMPRESS)
@@ -181,22 +191,28 @@ int main(int argc, char **argv)
             if (error != RDP8_ERROR_NONE)
             {
                 printf("main: rdp8_decompress (no compress) failed error %d\n", error);
-                return 1;
+                rv = 1;
+                goto cleanup;
             }
         }
         else
         {
             printf("main: error\n");
-            return 1;
+            rv = 1;
+            goto cleanup;
         }
     }
 
+    if (ctotal > 0)
+    {
+        float ratio = (float) utotal / (float) ctotal;
+        printf("main: ratio %f\n", ratio);
+    }
+
+cleanup:
     rdp8_decompress_destroy(decomp_han);
     rdp8_compress_destroy(comp_han);
-
-    float ratio = utotal;
-    ratio /= ctotal;
-    printf("main: ratio %f\n", ratio);
+    free(udata);
 
     return rv;
 }

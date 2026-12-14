@@ -72,27 +72,27 @@ int main(int argc, char **argv)
     int ldata_bytes;
     int flags;
     int error;
-    int rv;
+    int rv = 0;
     unsigned long index;
 
     (void)argc;
     (void)argv;
 
-    unsigned char data[][128] =
+    const unsigned char data[][128] =
     {
         "\x01\x02\xFF\x65\x65\x65\x65\x65",
         "The quick brown fox jumps over the lazy dog",
         "ABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABC",
         "The quick brown fox jumps over the lazy dogThe quick brown fox jumps over the lazy dog"
     };
-    int data_bytes [] =
+    const int data_bytes[] =
     {
         8,
         43,
         60,
         86
     };
-    unsigned char cdata[][128] =
+    const unsigned char cdata[][128] =
     {
         "\xCE\x9B\x19\x62\x18\x00",
         "NA",
@@ -100,14 +100,14 @@ int main(int argc, char **argv)
         "NA"
     };
     /* -1 in this list means don't check */
-    int cdata_bytes [] =
+    const int cdata_bytes[] =
     {
         6,
         0,
         7,
         -1
     };
-    int expected_error[] =
+    const int expected_error[] =
     {
         RDP8_ERROR_NONE,
         RDP8_ERROR_NO_COMPRESS,
@@ -131,7 +131,7 @@ int main(int argc, char **argv)
     {
         printf("main: ----------------------------------------------------\n");
         printf("main: ----------------------------------------------------\n");
-        printf("main: performing test %ld\n", index);
+        printf("main: performing test %lu\n", index);
         rv = 1;
         flags = BULK_PACKET_COMPR_TYPE_RDP8 | BULK_PACKET_FLUSHED | BULK_PACKET_COMPRESSED;
         error = rdp8_compress(comp_han, &lcdata, &lcdata_bytes, &flags,

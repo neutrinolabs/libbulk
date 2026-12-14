@@ -162,7 +162,7 @@ mppc_compress_destroy(void *handle)
 #define insert_2_bits(_data) \
 do \
 { \
-    if ((bits_left >= 3) && (bits_left <= 8)) \
+    if (bits_left >= 3) \
     { \
         i = bits_left - 2; \
         outputBuffer[opb_index] |= _data << i; \
@@ -184,7 +184,7 @@ do \
 #define insert_3_bits(_data) \
 do \
 { \
-    if ((bits_left >= 4) && (bits_left <= 8)) \
+    if (bits_left >= 4) \
     { \
         i = bits_left - 3; \
         outputBuffer[opb_index] |= _data << i; \
@@ -206,7 +206,7 @@ do \
 #define insert_4_bits(_data) \
 do \
 { \
-    if ((bits_left >= 5) && (bits_left <= 8)) \
+    if (bits_left >= 5) \
     { \
         i = bits_left - 4; \
         outputBuffer[opb_index] |= _data << i; \
@@ -228,7 +228,7 @@ do \
 #define insert_5_bits(_data) \
 do \
 { \
-    if ((bits_left >= 6) && (bits_left <= 8)) \
+    if (bits_left >= 6) \
     { \
         i = bits_left - 5; \
         outputBuffer[opb_index] |= _data << i; \
@@ -250,7 +250,7 @@ do \
 #define insert_6_bits(_data) \
 do \
 { \
-    if ((bits_left >= 7) && (bits_left <= 8)) \
+    if (bits_left >= 7) \
     { \
         i = bits_left - 6; \
         outputBuffer[opb_index] |= (_data << i); \
@@ -272,7 +272,7 @@ do \
 #define insert_7_bits(_data) \
 do \
 { \
-    if (bits_left == 8) \
+    if (bits_left >= 8) \
     { \
         outputBuffer[opb_index] |= _data << 1; \
         bits_left = 1; \
@@ -293,7 +293,7 @@ do \
 #define insert_8_bits(_data) \
 do \
 { \
-    if (bits_left == 8) \
+    if (bits_left >= 8) \
     { \
         outputBuffer[opb_index++] |= _data; \
         bits_left = 8; \
