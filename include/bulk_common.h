@@ -41,6 +41,12 @@
 #define BULK_PACKET_COMPR_TYPE_RDP8     0x04
 #define BULK_COMPRESSION_TYPE_MASK      0x0F
 
+/* Bucket depth for RDP8 hash table, encoded in create flags bits 8-12.
+   0 means default (4). Valid range 1-31. */
+#define BULK_BUCKET_DEPTH_SHIFT         8
+#define BULK_BUCKET_DEPTH_MASK          0x1F00
+#define BULK_BUCKET_DEPTH_DEFAULT       4
+
 /* RDP8 Segmented Data descriptor values */
 #define BULK_SEGMENTED_SINGLE       0xE0
 #define BULK_SEGMENTED_MULTIPART    0xE1

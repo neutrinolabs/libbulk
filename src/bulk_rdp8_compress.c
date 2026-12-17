@@ -28,7 +28,6 @@
 
 #define HASH_TABLE_WIDTH        65536
 #define HIST_BUF_LEN            2500000
-#define BUCKET_DEPTH            4
 #define MAX_UNENCODED_LITERALS  (1024 * 30)
 #define HIST_WRAP(pos)          ((unsigned int)(pos) % HIST_BUF_LEN)
 #define MAX_MULTI_BYTES         (16 * 1024 * 1024)
@@ -369,7 +368,7 @@ bw_align_to_byte(struct bit_writer *bw)
 
 struct bulk_rdp8
 {
-    unsigned int hash_table[HASH_TABLE_WIDTH * BUCKET_DEPTH];
+    unsigned int *hash_table;
     unsigned short bucket_count[HASH_TABLE_WIDTH];
     unsigned char hist_buf[HIST_BUF_LEN];
     unsigned int hist_index;
@@ -377,6 +376,7 @@ struct bulk_rdp8
     unsigned char *output_buf;  /* contains compressed data */
     unsigned char output_buf_plus[HASH_TABLE_WIDTH * 2];
     struct rdp8_stats stats;
+    int bucket_depth;
 };
 
 /*****************************************************************************/
@@ -443,11 +443,11 @@ update_hash_table(struct bulk_rdp8 *bulk, unsigned int start_index,
             hash = hash_triplet(bulk->hist_buf[pos],
                                 bulk->hist_buf[pos + 1],
                                 bulk->hist_buf[pos + 2]);
-            j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-            bulk->hash_table[hash * BUCKET_DEPTH + j] = pos;
+            j = bulk->bucket_count[hash] % bulk->bucket_depth;
+            bulk->hash_table[hash * bulk->bucket_depth + j] = pos;
             if (++bulk->bucket_count[hash] == 0)
             {
-                bulk->bucket_count[hash] = BUCKET_DEPTH;
+                bulk->bucket_count[hash] = bulk->bucket_depth;
             }
         }
     }
@@ -459,11 +459,11 @@ update_hash_table(struct bulk_rdp8 *bulk, unsigned int start_index,
             hash = hash_triplet(bulk->hist_buf[pos],
                                 bulk->hist_buf[HIST_WRAP(pos + 1)],
                                 bulk->hist_buf[HIST_WRAP(pos + 2)]);
-            j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-            bulk->hash_table[hash * BUCKET_DEPTH + j] = pos;
+            j = bulk->bucket_count[hash] % bulk->bucket_depth;
+            bulk->hash_table[hash * bulk->bucket_depth + j] = pos;
             if (++bulk->bucket_count[hash] == 0)
             {
-                bulk->bucket_count[hash] = BUCKET_DEPTH;
+                bulk->bucket_count[hash] = bulk->bucket_depth;
             }
         }
     }
@@ -495,13 +495,13 @@ find_longest_match(struct bulk_rdp8 *bulk,
 
     saved_dist = 0;
     saved_lom = 0;
-    num_matches = BULK_MIN(bulk->bucket_count[hash], BUCKET_DEPTH);
+    num_matches = BULK_MIN(bulk->bucket_count[hash], bulk->bucket_depth);
     /* Maximum valid distance: must not reference positions in the
        current chunk that haven't been processed yet (the decompressor
        builds history incrementally and can't see future data) */
     for (i = 0; i < num_matches; i++)
     {
-        cp_offset = bulk->hash_table[hash * BUCKET_DEPTH + i];
+        cp_offset = bulk->hash_table[hash * bulk->bucket_depth + i];
         if (cp_offset == src_buf_index)
         {
             continue;
@@ -772,16 +772,30 @@ int
 rdp8_compress_create_ex(int flags, void **handle)
 {
     struct bulk_rdp8 *bulk;
+    int bucket_depth;
 
     if ((flags & BULK_COMPRESSION_TYPE_MASK) != BULK_PACKET_COMPR_TYPE_RDP8)
     {
         return RDP8_ERROR_PARAM;
+    }
+    bucket_depth = (flags & BULK_BUCKET_DEPTH_MASK) >> BULK_BUCKET_DEPTH_SHIFT;
+    if (bucket_depth == 0)
+    {
+        bucket_depth = BULK_BUCKET_DEPTH_DEFAULT;
     }
     bulk = (struct bulk_rdp8 *) calloc(1, sizeof(struct bulk_rdp8));
     if (bulk == NULL)
     {
         return RDP8_ERROR_ALLOC;
     }
+    bulk->hash_table = (unsigned int *)
+        calloc(HASH_TABLE_WIDTH * bucket_depth, sizeof(unsigned int));
+    if (bulk->hash_table == NULL)
+    {
+        free(bulk);
+        return RDP8_ERROR_ALLOC;
+    }
+    bulk->bucket_depth = bucket_depth;
     bulk->output_buf = bulk->output_buf_plus + 64;
     *handle = bulk;
     return RDP8_ERROR_NONE;
@@ -798,6 +812,7 @@ rdp8_compress_destroy(void *handle)
     {
         return 0;
     }
+    free(bulk->hash_table);
     free(bulk);
     return 0;
 }
@@ -919,11 +934,11 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
             {
                 /* found a match */
                 /* save current hash */
-                j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-                bulk->hash_table[hash * BUCKET_DEPTH + j] = pos;
+                j = bulk->bucket_count[hash] % bulk->bucket_depth;
+                bulk->hash_table[hash * bulk->bucket_depth + j] = pos;
                 if (++bulk->bucket_count[hash] == 0)
                 {
-                    bulk->bucket_count[hash] = BUCKET_DEPTH;
+                    bulk->bucket_count[hash] = bulk->bucket_depth;
                 }
                 /* Write previous 'no matches' to output buffer */
                 if (no_match_count)
@@ -958,11 +973,11 @@ rdp8_compress(void *handle, char **cdata, int *cdata_bytes, int *flags,
                 continue;
             }
             /* save hash */
-            j = bulk->bucket_count[hash] % BUCKET_DEPTH;
-            bulk->hash_table[hash * BUCKET_DEPTH + j] = pos;
+            j = bulk->bucket_count[hash] % bulk->bucket_depth;
+            bulk->hash_table[hash * bulk->bucket_depth + j] = pos;
             if (++bulk->bucket_count[hash] == 0)
             {
-                bulk->bucket_count[hash] = BUCKET_DEPTH;
+                bulk->bucket_count[hash] = bulk->bucket_depth;
             }
         }
         /* did not find a match; track index and count of 'no match' */
