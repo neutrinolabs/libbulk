@@ -8,7 +8,7 @@ INCLUDES = \
   -I$(top_srcdir)/include \
   $(EXTRA_INCLUDES)
 
-bin_PROGRAMS = bulktest bulktest1 bulktest2 bulktest4
+noinst_PROGRAMS = bulktest bulktest1 bulktest2 bulktest4
 
 bulktest_SOURCES = bulktest.c
 
