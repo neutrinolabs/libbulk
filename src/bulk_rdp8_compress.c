@@ -403,7 +403,11 @@ hist_buf_copy(struct bulk_rdp8 *bulk, unsigned int start_pos,
 static void
 clear_tables(struct bulk_rdp8 *bulk)
 {
-    memset(bulk->hash_table, 0, sizeof(bulk->hash_table));
+    int hash_table_bytes;
+
+    hash_table_bytes = bulk->bucket_depth;
+    hash_table_bytes *= HASH_TABLE_WIDTH * sizeof(bulk->hash_table[0]);
+    memset(bulk->hash_table, 0, hash_table_bytes);
     memset(bulk->bucket_count, 0, sizeof(bulk->bucket_count));
     memset(bulk->hist_buf, 0, sizeof(bulk->hist_buf));
     bulk->hist_index = 0;
