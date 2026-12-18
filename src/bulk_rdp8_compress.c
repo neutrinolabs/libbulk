@@ -789,7 +789,8 @@ rdp8_compress_create_ex(int flags, void **handle)
         return RDP8_ERROR_ALLOC;
     }
     bulk->hash_table = (unsigned int *)
-        calloc(HASH_TABLE_WIDTH * bucket_depth, sizeof(unsigned int));
+                       calloc(HASH_TABLE_WIDTH * bucket_depth,
+                              sizeof(unsigned int));
     if (bulk->hash_table == NULL)
     {
         free(bulk);
